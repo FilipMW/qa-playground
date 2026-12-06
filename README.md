@@ -4,7 +4,7 @@ Functional, UI and performance tests for [RealWorld ("Conduit")](https://github.
 
 ## Highlights
 
-- **5 real bugs found in the app under test**, recorded as strict xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
+- **5 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
 - **Schema-checked responses:** Pydantic models are generated from the committed OpenAPI spec and reject unknown fields, so every API test also checks the response contract.
 - **A smoke gate on the API contract:** right after deployment, one stage checks that the running API serves the committed spec and calls every operation in it once. A new endpoint fails the smoke run until it has a test.
 - **Tests split per CI stage** (library / smoke / component / e2e) and per interface (API / UI). Each folder runs as its own parallel pytest process.
@@ -126,14 +126,14 @@ uv run pytest -k favorite -v --log-cli-level=INFO   # print the HTTP traffic liv
 
 ### Bugs found
 
-The functional bugs are strict xfails next to the feature they break: if one gets fixed upstream, the run fails with `XPASS(strict)` as a reminder to remove the marker.
+The functional bugs are xfails next to the feature they break. Most are strict: if one gets fixed upstream, the run fails with `XPASS(strict)` as a reminder to remove the marker. The feed-order bug is not strict, because the right order can also come back by chance.
 
 | Bug | Found by |
 |---|---|
 | Profile pages are blank: the route `/@:username` doesn't match in React Router v6 | UI test |
 | A wrong password blanks the login page: the backend's error format doesn't match the spec, and the frontend crashes on it | UI + API test |
 | `articlesCount` is the page size, not the total the spec requires | load test |
-| The global feed is sorted oldest-first; the spec says newest first | a UI test that broke once the database had more than 10 articles |
+| The global feed has no sort order (no `ORDER BY`): usually oldest-first, sometimes not; the spec says newest first | a UI test that broke once the database had more than 10 articles |
 | Log-in and sign-up block the server: an `async` handler runs bcrypt synchronously (~140 ms), and every other request queues behind it | load test: p95 2.1 s with one process; mitigated with 4 worker processes (`WEB_CONCURRENCY` in `apps/realworld/docker/backend.Dockerfile`), p95 ~300 ms |
 
 ## Performance tests: `perf/`

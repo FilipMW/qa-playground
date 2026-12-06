@@ -28,9 +28,12 @@ def test_feed_shows_only_followed_authors(api_factory: Callable[[], ConduitApi])
 
 
 @pytest.mark.xfail(
-    strict=True,
-    reason="BUG: articles are listed oldest-first (ORDER BY created_at without DESC); "
-    "the spec says most recent first. New articles end up on the last page of the global feed.",
+    # Not strict: the list has no sort order at all, so the right order can come back by chance,
+    # and a pass doesn't mean the bug is fixed.
+    strict=False,
+    reason="BUG: GET /articles has no ORDER BY, so the order is whatever Postgres returns: usually "
+    "oldest-first, sometimes not. The spec says most recent first. New articles end up on the last "
+    "page of the global feed.",
 )
 def test_global_feed_is_newest_first(auth_api: ConduitApi, user: UserAccount) -> None:
     first = expect_ok(auth_api.create_article(new_article()), ArticleInResponse, status=201).article
