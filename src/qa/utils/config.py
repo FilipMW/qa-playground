@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     conduit_url: str = "http://localhost:8000/api"   # RealWorld API root
     http_timeout: float = 10.0
 
+    @property
+    def conduit_spec_url(self) -> str:
+        """The OpenAPI spec of the running API. FastAPI serves it at the app root, beside /api."""
+        return self.conduit_url.removesuffix("/").removesuffix("/api") + "/openapi.json"
+
 
 @lru_cache
 def get_settings() -> Settings:

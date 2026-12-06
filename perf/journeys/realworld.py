@@ -19,9 +19,9 @@ from locust.env import Environment
 from locust.runners import WorkerRunner
 
 from perf import config, thresholds  # noqa: F401  (thresholds registers --p95-ms and friends)
-from perf.scenarios import ScenarioShape  # noqa: F401  (load / stress profile when PERF_SCENARIO is set)
 from perf.functions import realworld as rw
 from perf.helpers.random_utils import chance
+from perf.scenarios import ScenarioShape  # noqa: F401  (load / stress profile when PERF_SCENARIO is set)
 
 logging.getLogger("httpx").setLevel(logging.WARNING)  # the seeding requests below would log one line each
 
@@ -77,10 +77,10 @@ class Reader(FastHttpUser):
         if slug not in self.favorited and chance(config.RW_FAVORITE_CHANCE) and rw.favorite(self.client, token, slug):
             self.favorited.add(slug)
             funnel["favorites"] += 1
-        if author != self.account["username"] and author not in self.following and chance(config.RW_FOLLOW_CHANCE):
-            if rw.follow(self.client, token, author):
-                self.following.add(author)
-                funnel["follows"] += 1
+        can_follow = author != self.account["username"] and author not in self.following
+        if can_follow and chance(config.RW_FOLLOW_CHANCE) and rw.follow(self.client, token, author):
+            self.following.add(author)
+            funnel["follows"] += 1
         if chance(config.RW_COMMENT_CHANCE) and rw.comment(self.client, token, slug, "Great read, thanks!"):
             funnel["comments"] += 1
 

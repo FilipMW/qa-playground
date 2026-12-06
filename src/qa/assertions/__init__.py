@@ -3,6 +3,8 @@
     article = expect_ok(api.get_article(slug), ArticleInResponse).article   # status + schema -> typed object
     created = expect_ok(api.create_article(data), ArticleInResponse, status=201)
     expect_error(other_api.delete_article(slug), 403, "not an author")
+    expect_no_content(auth_api.delete_article(slug))                         # 204, empty body
+    expect_same_spec(live_spec, committed_spec)                              # see spec.py
 
 Validating against the generated model checks the whole body against the spec. Unknown fields
 fail too (the models use extra="forbid"), so API drift is caught by every test that uses expect_ok.
@@ -12,7 +14,9 @@ from typing import Any
 import httpx
 from pydantic import TypeAdapter, ValidationError
 
-__all__ = ["expect_error", "expect_ok"]
+from qa.assertions.spec import expect_same_spec
+
+__all__ = ["expect_error", "expect_no_content", "expect_ok", "expect_same_spec"]
 
 
 def _describe(response: httpx.Response) -> str:
@@ -62,3 +66,12 @@ def expect_error(response: httpx.Response, status: int, message: str | None = No
     if message is not None and not any(message in str(error) for error in errors):
         raise AssertionError(f"no error mentions {message!r}:\n{_describe(response)}")
     return errors
+
+
+def expect_no_content(response: httpx.Response, *, status: int = 204) -> None:
+    """Checks a response that must have no body, such as a successful DELETE."""
+    __tracebackhide__ = True
+    if response.status_code != status:
+        raise AssertionError(f"expected HTTP {status}, got:\n{_describe(response)}")
+    if response.content:
+        raise AssertionError(f"expected an empty body:\n{_describe(response)}")

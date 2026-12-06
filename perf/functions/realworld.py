@@ -77,7 +77,9 @@ def follow(client: FastHttpSession, token: str, username: str) -> bool:
 
 def comment(client: FastHttpSession, token: str, slug: str, body: str) -> dict | None:
     payload = {"comment": {"body": body}}
-    with client.post(f"/api/articles/{slug}/comments", json=payload, headers=_auth(token), name="comments:add", catch_response=True) as resp:
+    with client.post(
+        f"/api/articles/{slug}/comments", json=payload, headers=_auth(token), name="comments:add", catch_response=True
+    ) as resp:
         data = _expect(resp, 201)
         return data["comment"] if data else None
 
@@ -90,7 +92,9 @@ def publish(client: FastHttpSession, token: str) -> str | None:
         "body": "lorem ipsum " * 50,
         "tagList": ["load"],
     }
-    with client.post("/api/articles", json={"article": article}, headers=_auth(token), name="articles:publish", catch_response=True) as resp:
+    with client.post(
+        "/api/articles", json={"article": article}, headers=_auth(token), name="articles:publish", catch_response=True
+    ) as resp:
         data = _expect(resp, 201)
         return data["article"]["slug"] if data else None
 

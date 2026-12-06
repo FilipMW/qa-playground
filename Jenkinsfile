@@ -3,22 +3,45 @@
 //
 // Test stages follow tests/<stage>/<api|ui>/: each leaf folder is a parallel branch and runs as
 // its own pytest process with its own number of workers, so one folder's workers never pick up
-// another folder's tests. tests/unit checks the library itself and needs no apps, so it runs
-// before they start.
+// another folder's tests. The Library stage checks this repo's own code (lint, and the testing
+// library's tests in tests/library) and needs no apps, so it runs before they start. tests/smoke
+// checks that the running API matches the spec the tests were written for, so it runs right after
+// the apps start.
 
 // Runs one test folder. Reports are named after it: reports/<report>-junit.xml, .html, -jira.json.
-// pytest exit codes: 0 = all passed, 1 = some tests failed, 5 = no tests selected (e.g. smoke run
-// on a folder without smoke tests), anything else = the run itself broke.
-// Failed tests mark the build UNSTABLE (yellow) through the junit step. A broken run is an error.
-def runPytest(String folder, String report, String extra = '') {
-    String marker = params.SUITE == 'smoke' ? '-m smoke' : ''
-    int status = sh(returnStatus: true, script: "uv run pytest ${folder} ${marker} ${extra} " +
+// pytest exit codes: 0 = all passed, 1 = some tests failed, 5 = no tests selected (e.g. a folder
+// that has no tests yet), anything else = the run itself broke.
+// Failed tests fail the build (red). A gate also stops it: the library tests and Smoke are gates,
+// because when they fail nothing after them can be trusted. Other stages turn red and the build
+// goes on, so one run still reports every stage. A broken run always stops the build.
+def runPytest(String folder, String report, String extra = '', boolean gate = false) {
+    int status = sh(returnStatus: true, script: "uv run pytest ${folder} ${extra} " +
         "--junitxml=reports/${report}-junit.xml --html=reports/${report}.html --self-contained-html " +
         "--jira-results=reports/${report}-jira.json")
     if (status == 5) {
         echo "No tests selected in ${folder}"
+    } else if (status == 1 && gate) {
+        error("Failed tests in ${folder}: stopping the build, the later stages would not be meaningful")
+    } else if (status == 1) {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') { error("Failed tests in ${folder}") }
     } else if (status > 1) {
         error("pytest could not run ${folder} (exit code ${status})")
+    }
+}
+
+// Ruff, the linter (configured in pyproject.toml), over all of the repo's Python. Each finding is a
+// failed test case in reports/lint-junit.xml, so it shows in the test results; the console gets the
+// readable version. Findings fail the build but don't stop it: unlike a broken check, a style issue
+// doesn't make the later results wrong.
+def runLint() {
+    int status = sh(returnStatus: true, script: 'uv run ruff check --output-format=junit --output-file reports/lint-junit.xml')
+    if (status == 1) {
+        sh 'uv run ruff check || true'  // the findings with their source lines
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+            error('Lint findings: see above. `uv run ruff check --fix` applies the safe fixes.')
+        }
+    } else if (status > 1) {
+        error("ruff could not run (exit code ${status})")
     }
 }
 
@@ -49,7 +72,7 @@ pipeline {
     }
 
     parameters {
-        choice(name: 'SUITE', choices: ['all', 'smoke'], description: 'smoke = only tests marked @pytest.mark.smoke')
+        choice(name: 'SUITE', choices: ['all', 'smoke'], description: 'smoke = Library and Smoke only: a quick check of a deployment, without Component, E2E and Performance')
         booleanParam(name: 'RUN_PERF', defaultValue: true, description: 'Run the Locust load tests')
         choice(name: 'PERF_SCENARIO', choices: ['load', 'stress'], description: 'load: ramp up, hold, ramp down. stress: 1x to 4x users, then recovery (see perf/scenarios.py)')
         string(name: 'PERF_USERS', defaultValue: '20', description: 'Normal load in simulated users (1x)')
@@ -90,8 +113,14 @@ pipeline {
             }
         }
 
-        stage('Unit') {
-            steps { script { runPytest('tests/unit', 'unit') } }
+        stage('Library') {
+            // This repo's own code, before any app starts: lint, then the testing library's tests.
+            steps {
+                script {
+                    runLint()
+                    runPytest('tests/library', 'library', '', true)
+                }
+            }
         }
 
         stage('Start apps') {
@@ -103,7 +132,14 @@ pipeline {
             }
         }
 
+        stage('Smoke') {
+            // One call per operation in the spec, plus a check that the running API serves the
+            // committed spec. A gate: if the contract is off, the longer stages don't run.
+            steps { script { runPytest('tests/smoke/api', 'smoke-api', '-n 4', true) } }
+        }
+
         stage('Component') {
+            when { expression { params.SUITE != 'smoke' } }
             parallel {
                 stage('API') { steps { script { runPytest('tests/component/api', 'component-api', '-n 4') } } }
                 stage('UI')  { steps { script { runPytest('tests/component/ui', 'component-ui', "-n 2 ${uiArgs('component-ui')}") } } }
@@ -111,6 +147,7 @@ pipeline {
         }
 
         stage('E2E') {
+            when { expression { params.SUITE != 'smoke' } }
             parallel {
                 stage('API') { steps { script { runPytest('tests/e2e/api', 'e2e-api', '-n 2') } } }
                 stage('UI')  { steps { script { runPytest('tests/e2e/ui', 'e2e-ui', uiArgs('e2e-ui')) } } }
@@ -120,7 +157,7 @@ pipeline {
         stage('Performance') {
             // params are empty on a job's very first build (Jenkins learns them from this file),
             // so treat "not set" as "run"; runLocust gives the env vars defaults too.
-            when { expression { params.RUN_PERF != false } }
+            when { expression { params.RUN_PERF != false && params.SUITE != 'smoke' } }
             steps {
                 // Unlike failed tests, a missed threshold fails the build (red): a performance gate.
                 // With PERF_SCENARIO=stress the thresholds apply to the recovery stage (perf/thresholds.py).
@@ -137,8 +174,8 @@ pipeline {
             junit testResults: 'reports/*-junit.xml', allowEmptyResults: true
             archiveArtifacts artifacts: 'reports/**, test-results/**', allowEmptyArchive: true
             publishHTML(target: [reportName: 'Test report', reportDir: 'reports',
-                                 reportFiles: 'unit.html,component-api.html,component-ui.html,e2e-api.html,e2e-ui.html',
-                                 reportTitles: 'Unit,Component: API,Component: UI,E2E: API,E2E: UI',
+                                 reportFiles: 'library.html,smoke-api.html,component-api.html,component-ui.html,e2e-api.html,e2e-ui.html',
+                                 reportTitles: 'Library,Smoke: API,Component: API,Component: UI,E2E: API,E2E: UI',
                                  keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
             publishHTML(target: [reportName: 'Load test report', reportDir: 'reports',
                                  reportFiles: 'perf-realworld.html,perf-perflab.html',
