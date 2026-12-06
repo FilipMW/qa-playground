@@ -3,7 +3,7 @@
 //
 // Test stages follow tests/<stage>/<api|ui>/: each leaf folder is a parallel branch and runs as
 // its own pytest process with its own number of workers, so one folder's workers never pick up
-// another folder's tests. The Library stage checks this repo's own code (lint, and the testing
+// another folder's tests. The Library stage checks this repo's own code (lint, type check, the testing
 // library's tests in tests/library) and needs no apps, so it runs before they start. tests/smoke
 // checks that the running API matches the spec the tests were written for, so it runs right after
 // the apps start.
@@ -50,17 +50,31 @@ def runLint() {
     }
 }
 
+// Pyright, the type checker (configured in pyproject.toml): the errors VS Code's Pylance shows,
+// for src/qa and perf. Like lint findings, type errors fail the build but don't stop it.
+// Exit codes: 0 = no errors, 1 = type errors, anything else = pyright itself failed. The pip
+// package downloads Node on its first run; it's kept in the Jenkins home's cache.
+def runTypeCheck() {
+    int status = sh(returnStatus: true, script: 'uv run pyright')
+    if (status == 1) {
+        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') { error('Type errors: see above.') }
+    } else if (status > 1) {
+        error("pyright could not run (exit code ${status})")
+    }
+}
+
 // Browser options for the UI folders: base URL, and traces + screenshots kept for failed tests.
 String uiArgs(String report) {
     return "--base-url \"\$BASE_URL\" --tracing retain-on-failure --screenshot only-on-failure --output test-results/${report}"
 }
 
-// One Locust run. The scenario (load / stress), users and duration come from the env vars
-// PERF_SCENARIO, PERF_USERS, PERF_DURATION, which Jenkins sets from the build parameters.
-def runLocust(String journey, String host, String report, String failRatio) {
+// One Locust run: the locustfile plus the shape file for PERF_SCENARIO (perf/shapes/load.py or
+// stress.py). PERF_USERS is the normal load (--base-users, 1x) and PERF_DURATION the run time (-t); an
+// empty PERF_DURATION leaves -t out, so the shape's default applies.
+def runLocust(String locustfile, String host, String report, String failRatio) {
     sh """
-        export PERF_SCENARIO="\${PERF_SCENARIO:-load}"
-        uv run locust -f perf/journeys/${journey}.py --host "${host}" --headless --only-summary \\
+        uv run locust -f "perf/locustfiles/${locustfile}.py,perf/shapes/\${PERF_SCENARIO:-load}.py" --host "${host}" \\
+            --headless --only-summary --base-users "\${PERF_USERS:-20}" \${PERF_DURATION:+--run-time "\$PERF_DURATION"} \\
             --p95-ms "\${P95_MS:-500}" --max-fail-ratio ${failRatio} \\
             --html reports/${report}.html --csv reports/${report}
     """
@@ -79,7 +93,7 @@ pipeline {
     parameters {
         choice(name: 'SUITE', choices: ['all', 'smoke'], description: 'smoke = Library and Smoke only: a quick check of a deployment, without Component, E2E and Performance')
         booleanParam(name: 'RUN_PERF', defaultValue: true, description: 'Run the Locust load tests')
-        choice(name: 'PERF_SCENARIO', choices: ['load', 'stress'], description: 'load: ramp up, hold, ramp down. stress: 1x to 4x users, then recovery (see perf/scenarios.py)')
+        choice(name: 'PERF_SCENARIO', choices: ['load', 'stress'], description: 'load: ramp up, hold, ramp down. stress: 1x to 4x users, then recovery (see perf/shapes/)')
         string(name: 'PERF_USERS', defaultValue: '20', description: 'Normal load in simulated users (1x)')
         string(name: 'PERF_DURATION', defaultValue: '', description: 'Duration of each journey run, e.g. 90s, 5m. Empty = the scenario default (load 1m, stress 4m)')
         string(name: 'P95_MS', defaultValue: '500', description: 'Fail if the 95th percentile response time is above this (ms)')
@@ -119,10 +133,11 @@ pipeline {
         }
 
         stage('Library') {
-            // This repo's own code, before any app starts: lint, then the testing library's tests.
+            // This repo's own code, before any app starts: lint, type check, then the testing library's tests.
             steps {
                 script {
                     runLint()
+                    runTypeCheck()
                     runPytest(folder: 'tests/library', report: 'library', gate: true)
                 }
             }
@@ -165,7 +180,7 @@ pipeline {
             when { expression { params.RUN_PERF != false && params.SUITE != 'smoke' } }
             steps {
                 // Unlike failed tests, a missed threshold fails the build (red): a performance gate.
-                // With PERF_SCENARIO=stress the thresholds apply to the recovery stage (perf/thresholds.py).
+                // With PERF_SCENARIO=stress the thresholds apply to the recovery stage (perf/common/thresholds.py).
                 script {
                     runLocust('perflab', env.PERF_HOST, 'perf-perflab', '0.05')
                     runLocust('realworld', env.RW_HOST, 'perf-realworld', '0.01')

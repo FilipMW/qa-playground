@@ -39,7 +39,7 @@ class TokenAuth(httpx.Auth):
         yield request
 
 
-def _wrap(key: str, model: BaseModel) -> dict[str, Any]:
+def wrap_body(key: str, model: BaseModel) -> dict[str, Any]:
     """Conduit nests every body under one key: {"user": {...}}, {"article": {...}}."""
     return {key: model.model_dump(mode="json", by_alias=True, exclude_none=True)}
 
@@ -54,17 +54,18 @@ class ConduitApi(BaseApi):
     # --- users and profiles -----------------------------------------------------
     def register(self, account: UserAccount) -> httpx.Response:
         body = UserInCreate(username=account.username, email=account.email, password=account.password)
-        return self.request("POST", "/users", json=_wrap("user", body), authenticated=False)
+        return self.request("POST", "/users", json=wrap_body("user", body), authenticated=False)
 
     def login(self, email: str, password: str) -> httpx.Response:
-        return self.request("POST", "/users/login", json=_wrap("user", UserInLogin(email=email, password=password)), authenticated=False)
+        body = UserInLogin(email=email, password=password)
+        return self.request("POST", "/users/login", json=wrap_body("user", body), authenticated=False)
 
     def current_user(self) -> httpx.Response:
         return self.request("GET", "/user")
 
     def update_user(self, **fields: Any) -> httpx.Response:
         """update_user(bio="...") changes only the fields given."""
-        return self.request("PUT", "/user", json=_wrap("user", UserInUpdate(**fields)))
+        return self.request("PUT", "/user", json=wrap_body("user", UserInUpdate(**fields)))
 
     def get_profile(self, username: str) -> httpx.Response:
         return self.request("GET", f"/profiles/{username}")
@@ -96,11 +97,11 @@ class ConduitApi(BaseApi):
         return self.request("GET", f"/articles/{slug}")
 
     def create_article(self, article: ArticleInCreate) -> httpx.Response:
-        return self.request("POST", "/articles", json=_wrap("article", article))
+        return self.request("POST", "/articles", json=wrap_body("article", article))
 
     def update_article(self, slug: str, **fields: Any) -> httpx.Response:
         """update_article(slug, body="...") changes only the fields given. A new title changes the slug."""
-        return self.request("PUT", f"/articles/{slug}", json=_wrap("article", ArticleInUpdate(**fields)))
+        return self.request("PUT", f"/articles/{slug}", json=wrap_body("article", ArticleInUpdate(**fields)))
 
     def delete_article(self, slug: str) -> httpx.Response:
         return self.request("DELETE", f"/articles/{slug}")
@@ -113,7 +114,7 @@ class ConduitApi(BaseApi):
 
     # --- comments and tags ----------------------------------------------------------
     def add_comment(self, slug: str, body: str) -> httpx.Response:
-        return self.request("POST", f"/articles/{slug}/comments", json=_wrap("comment", CommentInCreate(body=body)))
+        return self.request("POST", f"/articles/{slug}/comments", json=wrap_body("comment", CommentInCreate(body=body)))
 
     def list_comments(self, slug: str) -> httpx.Response:
         return self.request("GET", f"/articles/{slug}/comments")

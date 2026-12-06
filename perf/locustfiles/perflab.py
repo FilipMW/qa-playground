@@ -1,7 +1,7 @@
 """Load test for perf-lab (http://localhost:8001), the service whose latency you control.
 
 Calibration: the latency is injected, so the right answer is known in advance. Check that Locust agrees.
-  uv run locust -f perf/journeys/perflab.py --headless -u 50 -r 10 -t 30s --host http://localhost:8001 --p95-ms 400 --max-fail-ratio 0.05
+  uv run locust -f perf/locustfiles/perflab.py --headless -u 50 -r 10 -t 30s --p95-ms 400 --max-fail-ratio 0.05
 
 k6 equivalent, roughly:
   export const options = { vus: 50, duration: '30s', thresholds: {...} }
@@ -9,11 +9,13 @@ k6 equivalent, roughly:
 """
 from locust import FastHttpUser, between, task
 
-from perf import thresholds  # noqa: F401  (registers the --p95-ms / --max-fail-ratio options)
-from perf.scenarios import ScenarioShape  # noqa: F401  (load / stress profile when PERF_SCENARIO is set)
+from perf.common import thresholds  # noqa: F401  (registers the --p95-ms / --max-fail-ratio options)
+from perf.common.debug import TracedUser
 
 
-class PerfLabUser(FastHttpUser):  # FastHttpUser: faster client than HttpUser, so one process makes more load
+# FastHttpUser: faster client than HttpUser, so one process makes more load. TracedUser: DEBUG_MODE logging.
+class PerfLabUser(TracedUser, FastHttpUser):
+    host = "http://localhost:8001"  # the default; --host overrides it
     wait_time = between(0.2, 0.8)  # think time, like k6's sleep()
 
     # @task(weight): how often each task runs compared with the others.

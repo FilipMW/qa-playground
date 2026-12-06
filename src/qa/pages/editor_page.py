@@ -22,7 +22,7 @@ class EditorPage(BasePage):
         self.title.fill(article.title)
         self.description.fill(article.description)
         self.body.fill(article.body)
-        for tag in article.tag_list:
+        for tag in article.tag_list or []:
             self.tags.fill(tag)
             self.tags.press("Enter")
 

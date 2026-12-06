@@ -28,5 +28,6 @@ def new_article(tags: list[str] | None = None) -> ArticleInCreate:
         title=f"{fake.sentence(nb_words=4).rstrip('.')} {fake.unique.random_int(1, 10**9)}",
         description=fake.sentence(),
         body=fake.paragraph(nb_sentences=5),
-        tag_list=tags if tags is not None else [fake.word(), fake.word()],
+        # The alias, not tag_list: pydantic takes both (populate_by_name), but type checkers only know the alias.
+        tagList=tags if tags is not None else [fake.word(), fake.word()],
     )
