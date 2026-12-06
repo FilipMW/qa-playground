@@ -4,6 +4,7 @@ The smoke stage trusts this check to stop a build whose models are out of date, 
 drift is checked here, and so is the message that tells the reader what moved.
 """
 import copy
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -26,7 +27,7 @@ SPEC: dict[str, Any] = {
 }
 
 
-def changed(edit: Any) -> dict[str, Any]:
+def changed(edit: Callable[[dict[str, Any]], object]) -> dict[str, Any]:
     """A copy of SPEC with `edit(spec)` applied."""
     spec = copy.deepcopy(SPEC)
     edit(spec)

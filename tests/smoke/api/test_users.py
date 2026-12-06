@@ -33,6 +33,8 @@ def test_current_user(auth_api: ConduitApi, user: UserAccount) -> None:
 
 @pytest.mark.operation("PUT /api/user")
 def test_update_user(auth_api: ConduitApi) -> None:
-    updated = expect_ok(auth_api.update_user(bio="Smoke test"), UserInResponse).user
+    bio = "Smoke test"
 
-    assert updated.bio == "Smoke test"
+    updated = expect_ok(auth_api.update_user(bio=bio), UserInResponse).user
+
+    assert updated.bio == bio

@@ -14,7 +14,12 @@
 // Failed tests fail the build (red). A gate also stops it: the library tests and Smoke are gates,
 // because when they fail nothing after them can be trusted. Other stages turn red and the build
 // goes on, so one run still reports every stage. A broken run always stops the build.
-def runPytest(String folder, String report, String extra = '', boolean gate = false) {
+// Named arguments: runPytest(folder: 'tests/smoke/api', report: 'smoke-api', extra: '-n 4', gate: true).
+def runPytest(Map args) {
+    String folder = args.folder
+    String report = args.report
+    String extra = args.extra ?: ''
+    boolean gate = args.gate ?: false
     int status = sh(returnStatus: true, script: "uv run pytest ${folder} ${extra} " +
         "--junitxml=reports/${report}-junit.xml --html=reports/${report}.html --self-contained-html " +
         "--jira-results=reports/${report}-jira.json")
@@ -118,7 +123,7 @@ pipeline {
             steps {
                 script {
                     runLint()
-                    runPytest('tests/library', 'library', '', true)
+                    runPytest(folder: 'tests/library', report: 'library', gate: true)
                 }
             }
         }
@@ -135,22 +140,22 @@ pipeline {
         stage('Smoke') {
             // One call per operation in the spec, plus a check that the running API serves the
             // committed spec. A gate: if the contract is off, the longer stages don't run.
-            steps { script { runPytest('tests/smoke/api', 'smoke-api', '-n 4', true) } }
+            steps { script { runPytest(folder: 'tests/smoke/api', report: 'smoke-api', extra: '-n 4', gate: true) } }
         }
 
         stage('Component') {
             when { expression { params.SUITE != 'smoke' } }
             parallel {
-                stage('API') { steps { script { runPytest('tests/component/api', 'component-api', '-n 4') } } }
-                stage('UI')  { steps { script { runPytest('tests/component/ui', 'component-ui', "-n 2 ${uiArgs('component-ui')}") } } }
+                stage('API') { steps { script { runPytest(folder: 'tests/component/api', report: 'component-api', extra: '-n 4') } } }
+                stage('UI')  { steps { script { runPytest(folder: 'tests/component/ui', report: 'component-ui', extra: "-n 2 ${uiArgs('component-ui')}") } } }
             }
         }
 
         stage('E2E') {
             when { expression { params.SUITE != 'smoke' } }
             parallel {
-                stage('API') { steps { script { runPytest('tests/e2e/api', 'e2e-api', '-n 2') } } }
-                stage('UI')  { steps { script { runPytest('tests/e2e/ui', 'e2e-ui', uiArgs('e2e-ui')) } } }
+                stage('API') { steps { script { runPytest(folder: 'tests/e2e/api', report: 'e2e-api', extra: '-n 2') } } }
+                stage('UI')  { steps { script { runPytest(folder: 'tests/e2e/ui', report: 'e2e-ui', extra: uiArgs('e2e-ui')) } } }
             }
         }
 

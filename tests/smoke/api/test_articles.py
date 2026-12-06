@@ -1,22 +1,30 @@
-"""Smoke: articles, the feed and favourites. `article` is published by `user` for each test."""
+"""Smoke: articles, the feed and favourites. `article` is published by `user` for each test.
+
+A list check needs a known item in the list: an empty list matches the model without checking
+any article, and CI starts every build with an empty database.
+"""
 import pytest
 
-from qa.api import ConduitApi
+from qa.api import ConduitApi, UserAccount
 from qa.assertions import expect_no_content, expect_ok
 from qa.builders.conduit import new_article
-from qa.models.conduit import ArticleForResponse, ArticleInResponse, ListOfArticlesInResponse
+from qa.models.conduit import ArticleForResponse, ArticleInResponse, ListOfArticlesInResponse, ProfileInResponse
 
 
 @pytest.mark.operation("GET /api/articles")
-def test_list_articles(api: ConduitApi) -> None:
-    listed = expect_ok(api.list_articles(limit=5), ListOfArticlesInResponse)
+def test_list_articles(api: ConduitApi, user: UserAccount, article: ArticleForResponse) -> None:
+    listed = expect_ok(api.list_articles(author=user.username), ListOfArticlesInResponse).articles
 
-    assert len(listed.articles) <= 5
+    assert [a.slug for a in listed] == [article.slug]
 
 
 @pytest.mark.operation("GET /api/articles/feed")
-def test_feed(auth_api: ConduitApi) -> None:
-    expect_ok(auth_api.feed(limit=5), ListOfArticlesInResponse)
+def test_feed(other_api: ConduitApi, user: UserAccount, article: ArticleForResponse) -> None:
+    expect_ok(other_api.follow(user.username), ProfileInResponse)
+
+    feed = expect_ok(other_api.feed(limit=5), ListOfArticlesInResponse).articles
+
+    assert [a.slug for a in feed] == [article.slug]
 
 
 @pytest.mark.operation("POST /api/articles")
@@ -37,9 +45,11 @@ def test_get_article(api: ConduitApi, article: ArticleForResponse) -> None:
 
 @pytest.mark.operation("PUT /api/articles/{slug}")
 def test_update_article(auth_api: ConduitApi, article: ArticleForResponse) -> None:
-    updated = expect_ok(auth_api.update_article(article.slug, body="Updated by the smoke test"), ArticleInResponse).article
+    body = "Updated by the smoke test"
 
-    assert updated.body == "Updated by the smoke test"
+    updated = expect_ok(auth_api.update_article(article.slug, body=body), ArticleInResponse).article
+
+    assert updated.body == body
 
 
 @pytest.mark.operation("DELETE /api/articles/{slug}")

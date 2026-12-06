@@ -39,7 +39,9 @@ def test_every_operation_in_the_spec_has_a_smoke_test(committed_spec: dict[str, 
 
 
 def test_every_smoke_test_names_an_operation_in_the_spec(committed_spec: dict[str, Any]) -> None:
-    unknown = {op: tests for op, tests in marked_operations().items() if op not in operations(committed_spec)}
+    spec_operations = operations(committed_spec)
+
+    unknown = {op: tests for op, tests in marked_operations().items() if op not in spec_operations}
 
     assert not unknown, "marked with an operation the spec doesn't have:\n  " + "\n  ".join(
         f"{op}: {', '.join(tests)}" for op, tests in sorted(unknown.items())
