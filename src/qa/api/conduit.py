@@ -34,7 +34,7 @@ class TokenAuth(httpx.Auth):
     def __init__(self, token: str) -> None:
         self.token = token
 
-    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         request.headers["Authorization"] = f"Token {self.token}"
         yield request
 
@@ -123,3 +123,9 @@ class ConduitApi(BaseApi):
 
     def tags(self) -> httpx.Response:
         return self.request("GET", "/tags", authenticated=False)
+
+    # --- the API's own description ----------------------------------------------------
+    def openapi_spec(self, url: str) -> httpx.Response:
+        """The OpenAPI document the running API serves. It lives outside /api, so pass its full
+        URL: Settings.conduit_spec_url."""
+        return self.request("GET", url, authenticated=False)

@@ -4,9 +4,10 @@ Functional, UI and performance tests for [RealWorld ("Conduit")](https://github.
 
 ## Highlights
 
-- **5 real bugs found in the app under test**, recorded as strict xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
+- **5 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
 - **Schema-checked responses:** Pydantic models are generated from the committed OpenAPI spec and reject unknown fields, so every API test also checks the response contract.
-- **Tests split per CI stage** (unit / component / e2e) and per interface (API / UI). Each folder runs as its own parallel pytest process.
+- **A smoke gate on the API contract:** right after deployment, one stage checks that the running API serves the committed spec and calls every operation in it once. A new endpoint fails the smoke run until it has a test.
+- **Tests split per CI stage** (library / smoke / component / e2e) and per interface (API / UI). Each folder runs as its own parallel pytest process.
 - **Load and stress scenarios** as Locust `LoadTestShape`s, with k6-style thresholds, per-stage statistics and breaking-point detection. A stress run is gated on recovery.
 - **Chained user journeys** in both e2e tests and load tests: each step uses the data the step before returned.
 - **Jenkins as code:** a declarative pipeline, plus a local Jenkins configured entirely by JCasC and Job DSL. Each build gets its own Docker network, and results go to JUnit, HTML and Jira reports.
@@ -17,7 +18,7 @@ Functional, UI and performance tests for [RealWorld ("Conduit")](https://github.
 | perf-lab: a small service with latency and failures you control, to calibrate the load tests | `apps/perf-lab/` |
 | OpenAPI spec of the RealWorld API (committed) | `schemas/` |
 | The testing library | `src/qa/` |
-| Tests: one folder per CI stage, then API / UI | `tests/unit/`, `tests/component/`, `tests/e2e/` |
+| Tests: one folder per CI stage, then API / UI | `tests/library/`, `tests/smoke/`, `tests/component/`, `tests/e2e/` |
 | Load and stress tests | `perf/` |
 | Pipeline and local Jenkins | `Jenkinsfile`, `jenkins/` |
 
@@ -32,6 +33,7 @@ uv sync                               # .venv with all dependencies, and the qa 
 uv run python scripts/codegen.py      # generate src/qa/models from schemas/
 uv run playwright install chromium
 uv run pytest -n auto                 # every test
+uv run ruff check                     # lint (--fix applies the safe fixes)
 ```
 
 | Service | URL |
@@ -50,7 +52,7 @@ Stop with `docker compose down -v`.
 | `api/base.py` | httpx client with request/response logging; failing tests show their HTTP traffic |
 | `api/conduit.py` | `ConduitApi`: one method per endpoint, generated request models, `Token` auth |
 | `models/` | Pydantic models generated from `schemas/conduit.openapi.json` (gitignored) |
-| `assertions/` | `expect_ok(resp, Model)` returns a typed, schema-checked object; `expect_error(resp, 403, "message")` |
+| `assertions/` | `expect_ok(resp, Model)` returns a typed, schema-checked object; `expect_error(resp, 403, "message")`; `expect_no_content(resp)`; `expect_same_spec(live, committed)` names the operations and schemas that drifted |
 | `builders/` | unique test data (`new_user()`, `new_article()`), so tests run in parallel against one database |
 | `fixtures/base.py` | pytest plugin, available everywhere: `api` → `user` → `auth_api`, plus `api_factory` / `other_api` for several users |
 | `fixtures/articles.py`, `fixtures/ui.py` | feature fixtures, opted into per folder: `article` → `comment`; `logged_in_page` |
@@ -85,7 +87,9 @@ The first folder level is the CI stage, the second the interface. Every leaf fol
 
 ```
 tests/
-  unit/             the library's response checks (expect_ok, expect_error), no apps needed
+  library/          the testing library's own checks (src/qa), not the app: no apps needed
+  smoke/
+    api/            the running API serves the committed spec; one call per operation in it
   component/        one endpoint or one action at a time, plus edge cases
     api/            users, profiles, articles, comments, favourites, feed, tags
     ui/             login, editor, profile
@@ -96,13 +100,23 @@ tests/
 
 | Stage | Jenkins branches and workers |
 |---|---|
-| Unit | one process, before the apps start |
+| Library | lint, then one pytest process, before the apps start |
+| Smoke | API `-n 4`, right after the apps start |
 | Component | API `-n 4`, UI `-n 2` |
 | E2E | API `-n 2`, UI `-n 1` |
 
 Tests under `api/` get the `api` marker and tests under `ui/` the `ui` marker automatically (`tests/conftest.py`).
 
+### Smoke: the API contract
+
+`tests/smoke/api` answers one question before the longer stages run: is the deployed API the one the tests were written for?
+
+- `test_spec_drift.py`: the running API's `/openapi.json` equals `schemas/conduit.openapi.json`. Otherwise the generated models are out of date, and the failure lists the operations and schemas that changed.
+- One test per operation in the spec, marked `@pytest.mark.operation("GET /api/tags")`. Each makes the call and validates the response against the spec's model.
+- `test_spec_coverage.py`: every operation in the spec has a marked test, and every marker names a real operation.
+
 ```powershell
+uv run pytest tests/smoke -n 4
 uv run pytest tests/component -n auto
 uv run pytest tests/e2e/api --jira-results reports/jira.json
 uv run pytest tests/component/ui --headed --slowmo 300
@@ -112,14 +126,14 @@ uv run pytest -k favorite -v --log-cli-level=INFO   # print the HTTP traffic liv
 
 ### Bugs found
 
-The functional bugs are strict xfails next to the feature they break: if one gets fixed upstream, the run fails with `XPASS(strict)` as a reminder to remove the marker.
+The functional bugs are xfails next to the feature they break. Most are strict: if one gets fixed upstream, the run fails with `XPASS(strict)` as a reminder to remove the marker. The feed-order bug is not strict, because the right order can also come back by chance.
 
 | Bug | Found by |
 |---|---|
 | Profile pages are blank: the route `/@:username` doesn't match in React Router v6 | UI test |
 | A wrong password blanks the login page: the backend's error format doesn't match the spec, and the frontend crashes on it | UI + API test |
 | `articlesCount` is the page size, not the total the spec requires | load test |
-| The global feed is sorted oldest-first; the spec says newest first | a UI test that broke once the database had more than 10 articles |
+| The global feed has no sort order (no `ORDER BY`): usually oldest-first, sometimes not; the spec says newest first | a UI test that broke once the database had more than 10 articles |
 | Log-in and sign-up block the server: an `async` handler runs bcrypt synchronously (~140 ms), and every other request queues behind it | load test: p95 2.1 s with one process; mitigated with 4 worker processes (`WEB_CONCURRENCY` in `apps/realworld/docker/backend.Dockerfile`), p95 ~300 ms |
 
 ## Performance tests: `perf/`
@@ -198,11 +212,14 @@ Open http://localhost:8080 and log in as `admin` / `admin` (a local instance onl
 Pipeline:
 
 1. **Setup:** clone the apps, `uv sync --frozen`, generate the models, install Chromium.
-2. **Unit:** the library's response checks, before any app is started.
+2. **Library:** this repo's own code, before any app is started: Ruff over all of the Python, then the testing library's tests (`tests/library`).
 3. **Start apps:** a Docker network and Compose project for this build only, with no host ports.
-4. **Component**, then **E2E**: parallel API and UI branches. Failed tests mark the build UNSTABLE.
-5. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`). A missed threshold fails the build.
-6. **post:** JUnit results with Jira properties, `*-jira.json` per folder, HTML test and load reports, artifacts, teardown.
+4. **Smoke:** the API contract (see [Smoke](#smoke-the-api-contract)). `SUITE=smoke` stops after this stage.
+5. **Component**, then **E2E**: parallel API and UI branches.
+6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`). A missed threshold fails the build.
+7. **post:** JUnit results with Jira properties, `*-jira.json` per folder, HTML test and load reports, artifacts, teardown.
+
+A failed test fails the build (red). The library tests and Smoke are gates: a failure there also stops the build, because nothing after them could be trusted. Lint findings, and failures in Component and E2E, turn the stage red and the build goes on, so one run still reports every stage. Each lint finding also shows in the test results as a failed test case.
 
 ## Roadmap
 

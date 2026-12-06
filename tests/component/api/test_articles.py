@@ -16,7 +16,6 @@ from qa.builders.conduit import new_article
 from qa.models.conduit import ArticleForResponse, ArticleInResponse, ListOfArticlesInResponse
 
 
-@pytest.mark.smoke
 @pytest.mark.jira("RW-201")
 def test_create_article(auth_api: ConduitApi, user: UserAccount) -> None:
     data = new_article(tags=["pytest", "qa"])

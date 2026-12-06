@@ -14,7 +14,6 @@ from qa.builders.conduit import PASSWORD, new_user
 from qa.models.conduit import UserInResponse
 
 
-@pytest.mark.smoke
 @pytest.mark.jira("RW-101")
 def test_register_returns_token(api: ConduitApi) -> None:
     account = new_user()
@@ -25,7 +24,6 @@ def test_register_returns_token(api: ConduitApi) -> None:
     assert user.token
 
 
-@pytest.mark.smoke
 @pytest.mark.jira("RW-102")
 def test_login_with_valid_credentials(api: ConduitApi, user: UserAccount) -> None:
     logged_in = expect_ok(api.login(user.email, user.password), UserInResponse).user

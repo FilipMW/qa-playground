@@ -39,6 +39,9 @@ perf = [
 codegen = [
     "datamodel-code-generator[http]>=0.26",   # OpenAPI -> Pydantic models (scripts/codegen.py)
 ]
+lint = [
+    "ruff>=0.17",   # linter (the Python counterpart of ESLint): uv run ruff check
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -47,7 +50,7 @@ addopts = "-ra --strict-markers"
 log_level = "INFO"
 base_url = "http://localhost:4100"  # used by pytest-playwright: page.goto("/login")
 markers = [
-    "smoke: fast, critical-path checks (run with -m smoke)",
+    "operation(name): the spec operation a smoke test calls, e.g. \"GET /api/tags\" (tests/smoke/api)",
     "api: tests that hit the REST API directly",
     "ui: browser tests",
 ]
@@ -58,4 +61,25 @@ filterwarnings = [
 ]
 
 [tool.uv]
-default-groups = ["test", "perf", "codegen"]
+default-groups = ["test", "perf", "codegen", "lint"]
+
+# Linter, like ESLint with plugins: `uv run ruff check` (add --fix to apply the safe fixes).
+# It skips gitignored files: the generated models and the cloned RealWorld sources.
+[tool.ruff]
+target-version = "py313"
+line-length = 140
+# The review skills' eval fixtures are deliberately flawed code; linting them would defeat the point.
+extend-exclude = [".claude"]
+
+[tool.ruff.lint]
+select = [
+    "F",    # pyflakes: unused imports and variables, undefined names
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "I",    # import order
+    "UP",   # modern syntax for the target Python version
+    "B",    # bugbear: likely bugs, such as mutable default arguments
+    "PT",   # pytest style
+    "SIM",  # simpler equivalents
+    "RUF",  # Ruff's own rules
+]

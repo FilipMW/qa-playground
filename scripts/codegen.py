@@ -24,8 +24,7 @@ MODELS = ROOT / "src" / "qa" / "models"
 
 def apis() -> dict[str, str]:
     """name -> URL of the spec. The name is used for both the schema file and the models module."""
-    api_root = get_settings().conduit_url  # e.g. http://localhost:8000/api; FastAPI serves the spec at the app root
-    return {"conduit": api_root.removesuffix("/api") + "/openapi.json"}
+    return {"conduit": get_settings().conduit_spec_url}
 
 
 def fetch() -> None:

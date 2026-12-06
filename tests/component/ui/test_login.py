@@ -9,7 +9,6 @@ from qa.api import UserAccount
 from qa.pages import LoginPage
 
 
-@pytest.mark.smoke
 def test_user_can_log_in(page: Page, user: UserAccount) -> None:
     login = LoginPage(page).open()
 

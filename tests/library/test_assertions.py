@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from qa.assertions import expect_error, expect_ok
+from qa.assertions import expect_error, expect_no_content, expect_ok
 from qa.models.conduit import TagsInList
 
 REQUEST = httpx.Request("GET", "http://test/api/tags")
@@ -104,3 +104,20 @@ def test_expect_error_fails_without_a_non_empty_errors_list(body: Any) -> None:
 def test_expect_error_fails_on_a_body_that_is_not_json() -> None:
     with pytest.raises(AssertionError, match=r"expected a JSON body:\nGET /api/tags -> 403\n<html>"):
         expect_error(response(403, text="<html>Forbidden</html>"), 403)
+
+
+# --- expect_no_content --------------------------------------------------------------
+
+
+def test_expect_no_content_passes_on_an_empty_204() -> None:
+    expect_no_content(response(204))
+
+
+def test_expect_no_content_fails_on_another_status_and_shows_the_response() -> None:
+    with pytest.raises(AssertionError, match=r"expected HTTP 204, got:\nGET /api/tags -> 200\n"):
+        expect_no_content(response(200, json={"tags": []}))
+
+
+def test_expect_no_content_fails_on_a_body() -> None:
+    with pytest.raises(AssertionError, match=r"expected an empty body:\nGET /api/tags -> 204\nnot empty"):
+        expect_no_content(response(204, text="not empty"))
