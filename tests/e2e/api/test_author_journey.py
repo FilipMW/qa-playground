@@ -2,7 +2,7 @@
 
 A component test checks one endpoint. Here every step uses what the step before returned
 (token -> slug -> comment), and each check is about the state the earlier steps built up, as
-seen by a *different* user where that matters. The chained load-test journeys in perf/journeys/
+seen by a *different* user where that matters. The chained load-test journeys in perf/locustfiles/
 work the same way.
 """
 from collections.abc import Callable

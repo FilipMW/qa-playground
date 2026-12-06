@@ -1,7 +1,7 @@
-"""Response-time statistics for one time window, e.g. one stage of a scenario.
+"""Response-time statistics for one time window, e.g. one stage of a load shape.
 
 Locust's own stats cover the whole run. A stress test needs them per stage ("what was p95 at 3x
-users?"), so perf/scenarios.py records every request into the window of the stage it ran in.
+users?"), so perf/common/shapes.py records every request into the window of the stage it ran in.
 """
 import math
 import time
@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Metrics:
-    """What the thresholds in perf/thresholds.py are checked against."""
+    """What the thresholds in perf/common/thresholds.py are checked against."""
 
     requests: int
     p95_ms: float

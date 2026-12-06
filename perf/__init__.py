@@ -1,9 +1,12 @@
-"""Load tests, laid out like a k6 project:
+"""Load tests, laid out the way Locust's docs suggest: locustfiles beside a package of shared code.
 
-  config.py     run options from env vars (scenario, users, the journey's probabilities)
-  scenarios.py  load profiles: load and stress, as Locust LoadTestShape classes
-  functions/    one function per user step: send the request, check it, return data for the next step
-  helpers/      randomness and per-stage statistics
-  journeys/     locustfiles, one per system under test
-  thresholds.py k6-style pass/fail limits as command-line options
+  locustfiles/   one locustfile per system under test: the User classes and their tasks
+  shapes/        load profiles (load, stress), one LoadTestShape per file: -f <locustfile>,<shape>
+  common/        shared code the locustfiles import:
+    conduit.py     ConduitUser, a base User with one method per RealWorld request
+    shapes.py      StagedShape, the base of the shapes, with statistics per stage
+    thresholds.py  k6-style pass/fail limits as command-line options
+    stats.py       response-time statistics for one stage
+    seed.py        the articles a RealWorld run needs before it starts
+    debug.py       DEBUG_MODE: every request and decision, per simulated user
 """

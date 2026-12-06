@@ -34,6 +34,7 @@ uv run python scripts/codegen.py      # generate src/qa/models from schemas/
 uv run playwright install chromium
 uv run pytest -n auto                 # every test
 uv run ruff check                     # lint (--fix applies the safe fixes)
+uv run pyright                        # type check src/qa and perf (the same engine as VS Code's Pylance)
 ```
 
 | Service | URL |
@@ -100,7 +101,7 @@ tests/
 
 | Stage | Jenkins branches and workers |
 |---|---|
-| Library | lint, then one pytest process, before the apps start |
+| Library | lint, type check, then one pytest process, before the apps start |
 | Smoke | API `-n 4`, right after the apps start |
 | Component | API `-n 4`, UI `-n 2` |
 | E2E | API `-n 2`, UI `-n 1` |
@@ -138,40 +139,65 @@ The functional bugs are xfails next to the feature they break. Most are strict: 
 
 ## Performance tests: `perf/`
 
-Laid out like a k6 project:
+Laid out the way Locust's docs suggest: locustfiles, plus a package of shared code they import.
 
 | Path | Does |
 |---|---|
-| `config.py` | run options from env vars: `PERF_SCENARIO`, `PERF_USERS`, `PERF_DURATION`, the journey's probabilities (`PERF_RW_*`) |
-| `scenarios.py` | load profiles: `load` and `stress`, chosen with `PERF_SCENARIO` |
-| `functions/realworld.py` | one function per step: request, check, return data for the next step |
-| `helpers/` | randomness, statistics per stage |
-| `journeys/` | locustfiles: `realworld.py` (chained reader journey), `perflab.py` (calibration) |
-| `thresholds.py` | `--p95-ms`, `--p99-ms`, `--max-fail-ratio`, `--min-rps`; a failed threshold gives exit code 1 |
+| `locustfiles/` | one per system under test: `realworld.py` (chained reader journey), `perflab.py` (calibration) |
+| `shapes/` | load profiles, one `LoadTestShape` per file: `load.py`, `stress.py` |
+| `common/conduit.py` | `ConduitUser`: a base `User` with one method per RealWorld request (send, check, return data for the next step) |
+| `common/shapes.py` | `StagedShape`, the base of the shapes, with statistics per stage |
+| `common/thresholds.py` | the gate: `--p95-ms`, `--p99-ms`, `--max-fail-ratio`, `--min-rps`; exit code 1 for a missed threshold, 2 when something crashed |
+| `common/seed.py` | the articles a RealWorld run needs before it starts; a failed seed stops the run with exit code 1 |
+| `common/debug.py` | debug mode (`DEBUG_MODE`): every request and journey decision, per simulated user |
 
-The RealWorld journey: log in → global feed → open an article → read its comments → maybe favourite it, follow the author, comment → maybe publish → followed feed. It seeds 20 articles in `test_start` (like k6's `setup()`) and prints a funnel at the end.
+The RealWorld journey: log in → global feed → open an article → read its comments → maybe favourite it, follow the author, comment → maybe publish → followed feed. It seeds articles in `test_start` (like k6's `setup()`) and prints a funnel at the end. Request bodies come from the same generated models and builders as the functional tests.
 
-### Scenarios
+Its mix is set with custom Locust options, which also show in the web UI: `--seed-articles` (20), `--feed-pages-max` (2), `--favorite-chance` (0.3), `--follow-chance` (0.2), `--comment-chance` (0.25), `--publish-chance` (0.1). Each one can also be set as an env var, e.g. `LOCUST_COMMENT_CHANCE`.
 
-`PERF_USERS` is the normal load (1x) and `PERF_DURATION` the length of the whole run; a scenario's stages are multiples and shares of them.
+### Shapes
 
-| `PERF_SCENARIO` | Stages | Thresholds checked on |
+Pick a shape by passing its file after the locustfile: `-f perf/locustfiles/realworld.py,perf/shapes/stress.py`. `--base-users` is the normal load (1x, default 20) and `-t` the length of the whole run; a shape's stages are multiples and shares of them. A shape ignores `-u`.
+
+| Shape | Stages | Thresholds checked on |
 |---|---|---|
-| `load` (default 1m) | ramp up to 1x, hold, ramp down | the whole run |
-| `stress` (default 4m) | 1x, 2x, 3x, 4x, back to 1x ("recovery") | the recovery stage: slow at 4x is expected, still slow afterwards is a bug |
+| `load.py` (default 1m) | ramp up to 1x, hold, ramp down | the whole run |
+| `stress.py` (default 4m) | 1x, 2x, 3x, 4x, back to 1x ("recovery") | the recovery stage: slow at 4x is expected, still slow afterwards is a bug |
 
-Both print a table per stage (users, requests, rps, p95, p99, failures) and the **breaking point**: the first stage that missed a threshold. Without `PERF_SCENARIO`, Locust's own `-u -r -t` apply.
+Both print a table per stage (users, requests, rps, p95, p99, failures) and the **breaking point**: the first stage that missed a threshold. Without a shape file, Locust's own `-u -r -t` apply.
 
 ```powershell
-$env:PERF_SCENARIO = "stress"; $env:PERF_USERS = "20"
-uv run locust -f perf/journeys/realworld.py --host http://localhost:8000 --headless --p95-ms 500 --max-fail-ratio 0.01
+uv run locust -f perf/locustfiles/realworld.py,perf/shapes/stress.py --base-users 20 --headless --p95-ms 500 --max-fail-ratio 0.01
 
 # perf-lab: the latency is injected, so the right answer is known in advance
-Remove-Item Env:PERF_SCENARIO
-uv run locust -f perf/journeys/perflab.py --host http://localhost:8001 --headless -u 50 -r 10 -t 30s --p95-ms 400
+uv run locust -f perf/locustfiles/perflab.py --headless -u 50 -r 10 -t 30s --p95-ms 400
 
 # web UI with live charts: drop --headless and open http://localhost:8089
 ```
+
+Each user class sets its local `host`; pass `--host` to aim elsewhere.
+
+### Exit codes
+
+| Code | Means |
+|---|---|
+| 0 | every threshold passed |
+| 1 | a threshold failed, or the run stopped early (a failed seed, a stress run that never reached recovery) |
+| 2 | something crashed: a task raised (a `KeyError` on an unexpected response, a bug), or an event listener or one of Locust's own greenlets (stats printer, CSV writer) had an unhandled exception |
+
+A crash outranks a passing gate: Locust counts crashed iterations in its Exceptions table but keeps running, so a journey that breaks right after log-in would otherwise pass on the few fast requests it did send.
+
+### Debug mode
+
+Set `DEBUG_MODE=true` in `.env` (see `.env.example`) or the environment, and every simulated user's requests and decisions are logged, with the user's name on each line:
+
+```
+[Reader-1] POST articles:favorite -> 200 in 52 ms
+[Reader-1] doesn't follow seed_4f0b1abd: not this time
+[Reader-1] skips the followed feed: follows nobody yet
+```
+
+A failed request also logs the start of its body. A crash logs the user's last request, whose response usually explains it. The output is meant for a few users; above 5 it warns. To follow exactly one user, run the locustfile as a script: `uv run python perf/locustfiles/realworld.py` runs one `Reader` in-process (Locust's `run_single_user`), where VS Code breakpoints work too.
 
 Stress result (20 users = 1x, 4 backend workers):
 
@@ -191,12 +217,13 @@ Coming from k6:
 | k6 | Locust, here |
 |---|---|
 | `export default function` | `@task` methods on a `FastHttpUser` class |
-| `scenarios` with `ramping-vus` `stages` | a `LoadTestShape` class: `perf/scenarios.py` |
+| `scenarios` with `ramping-vus` `stages` | a `LoadTestShape` class: `perf/shapes/` |
 | per-VU setup, `setup()` | `on_start`, an `events.test_start` listener |
 | `check()` | `catch_response=True` and `r.failure("...")` |
 | request tags | `name="articles:open"` |
-| custom Counters | plain counters plus an `events.quitting` listener |
-| `thresholds` | `perf/thresholds.py` |
+| `__ENV` options | custom options (`events.init_command_line_parser`), also read from `LOCUST_*` env vars |
+| custom Counters | a `Counter` plus an `events.quitting` listener |
+| `thresholds` | `perf/common/thresholds.py` |
 
 ## Jenkins
 
@@ -212,14 +239,14 @@ Open http://localhost:8080 and log in as `admin` / `admin` (a local instance onl
 Pipeline:
 
 1. **Setup:** clone the apps, `uv sync --frozen`, generate the models, install Chromium.
-2. **Library:** this repo's own code, before any app is started: Ruff over all of the Python, then the testing library's tests (`tests/library`).
+2. **Library:** this repo's own code, before any app is started: Ruff over all of the Python, pyright over `src/qa` and `perf`, then the testing library's tests (`tests/library`).
 3. **Start apps:** a Docker network and Compose project for this build only, with no host ports.
 4. **Smoke:** the API contract (see [Smoke](#smoke-the-api-contract)). `SUITE=smoke` stops after this stage.
 5. **Component**, then **E2E**: parallel API and UI branches.
 6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`). A missed threshold fails the build.
 7. **post:** JUnit results with Jira properties, `*-jira.json` per folder, HTML test and load reports, artifacts, teardown.
 
-A failed test fails the build (red). The library tests and Smoke are gates: a failure there also stops the build, because nothing after them could be trusted. Lint findings, and failures in Component and E2E, turn the stage red and the build goes on, so one run still reports every stage. Each lint finding also shows in the test results as a failed test case.
+A failed test fails the build (red). The library tests and Smoke are gates: a failure there also stops the build, because nothing after them could be trusted. Lint findings, type errors, and failures in Component and E2E, turn the stage red and the build goes on, so one run still reports every stage. Each lint finding also shows in the test results as a failed test case.
 
 ## Roadmap
 

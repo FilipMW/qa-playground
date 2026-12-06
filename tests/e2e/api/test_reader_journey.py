@@ -1,4 +1,4 @@
-"""E2E: the reader journey that perf/journeys/realworld.py runs under load, checked for correctness.
+"""E2E: the reader journey that perf/locustfiles/realworld.py runs under load, checked for correctness.
 
 The load test only checks status codes, because checking every response in detail costs load
 generator CPU. This test walks the same path once and checks the content of every step.

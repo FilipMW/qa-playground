@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     conduit_url: str = "http://localhost:8000/api"   # RealWorld API root
     http_timeout: float = 10.0
+    debug_mode: bool = False  # load tests log every request and journey decision (perf/common/debug.py)
 
     @property
     def conduit_spec_url(self) -> str:
