@@ -14,11 +14,20 @@ Works with pytest-xdist: workers send their reports to the main process, which w
 """
 import json
 from pathlib import Path
+from typing import Literal, TypedDict
 
 import pytest
 
-# Collected in the main process (pytest_runtest_logreport has no access to config, hence module level).
-_results: list[dict] = []
+Outcome = Literal["passed", "failed", "skipped", "xpassed", "xfailed", "error"]
+FAILING: tuple[Outcome, ...] = ("failed", "error", "xpassed")
+
+
+class TestResult(TypedDict):
+    """One test's final result, as it is listed under each of its issues."""
+
+    test: str
+    outcome: Outcome
+    duration_s: float
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -27,16 +36,21 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "jira(*keys): link the test to one or more Jira issues")
+    path = config.getoption("--jira-results")
+    if path and not hasattr(config, "workerinput"):  # only the main process collects and writes
+        config.pluginmanager.register(JiraResults(Path(path)), "qa-jira-results")
 
 
-def pytest_runtest_setup(item: pytest.Item) -> None:
-    # user_properties travel with the test report, also from xdist workers, and end up in JUnit XML.
+def pytest_itemcollected(item: pytest.Item) -> None:
+    # At collection, not setup: a skip marker stops a test before any setup hook of ours runs, and
+    # the test would vanish from the summary. user_properties travel with the test reports, also
+    # from xdist workers, and end up in JUnit XML.
     for marker in item.iter_markers("jira"):
         for key in marker.args:
             item.user_properties.append(("jira", key))
 
 
-def _outcome(report: pytest.TestReport) -> str | None:
+def _outcome(report: pytest.TestReport) -> Outcome | None:
     """One final outcome per test, from its setup/call/teardown reports."""
     if hasattr(report, "wasxfail"):
         return "xpassed" if report.passed else "xfailed"
@@ -49,34 +63,48 @@ def _outcome(report: pytest.TestReport) -> str | None:
     return None
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_runtest_logreport(report: pytest.TestReport) -> None:
-    keys = [value for name, value in report.user_properties if name == "jira"]
-    outcome = _outcome(report)
-    if keys and outcome:
-        _results.append({"test": report.nodeid, "keys": keys, "outcome": outcome, "duration_s": round(report.duration, 3)})
+def _status(outcomes: list[Outcome]) -> str:
+    """The issue's status from its tests' outcomes. FAILED wins; SKIPPED only when none of its tests
+    ran, so an issue nothing checked never shows as PASSED."""
+    if any(outcome in FAILING for outcome in outcomes):
+        return "FAILED"
+    if all(outcome == "skipped" for outcome in outcomes):
+        return "SKIPPED"
+    return "PASSED"
 
 
-def pytest_sessionfinish(session: pytest.Session) -> None:
-    config = session.config
-    path = config.getoption("--jira-results")
-    if not path or hasattr(config, "workerinput"):  # only the main process writes the file
-        return
+class JiraResults:
+    """Collects the results of one pytest session and writes them per issue at its end.
 
-    # The last outcome of a test wins: a call failure is replaced by a teardown error, for example.
-    by_test: dict[str, dict] = {}
-    for result in _results:
-        by_test[result["test"]] = result
+    One instance per session, registered in pytest_configure, so two sessions in one process (a
+    test of this plugin running pytest inside pytest) never mix their results.
+    """
 
-    issues: dict[str, list[dict]] = {}
-    for result in by_test.values():
-        for key in result["keys"]:
-            issues.setdefault(key, []).append({k: v for k, v in result.items() if k != "keys"})
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.results: list[tuple[list[str], TestResult]] = []  # (the test's Jira keys, its result)
 
-    summary = {
-        key: {"status": "FAILED" if any(t["outcome"] in ("failed", "error", "xpassed") for t in tests) else "PASSED", "tests": tests}
-        for key, tests in sorted(issues.items())
-    }
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    # TODO: send `summary` to your test management tool here (e.g. Xray's import API).
+    @pytest.hookimpl(trylast=True)
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        keys = [str(value) for name, value in report.user_properties if name == "jira"]
+        outcome = _outcome(report)
+        if keys and outcome:
+            self.results.append((keys, TestResult(test=report.nodeid, outcome=outcome, duration_s=round(report.duration, 3))))
+
+    def pytest_sessionfinish(self) -> None:
+        # The last outcome of a test wins: a call failure is replaced by a teardown error, for example.
+        by_test: dict[str, tuple[list[str], TestResult]] = {}
+        for keys, result in self.results:
+            by_test[result["test"]] = (keys, result)
+
+        issues: dict[str, list[TestResult]] = {}
+        for keys, result in by_test.values():
+            for key in keys:
+                issues.setdefault(key, []).append(result)
+
+        summary = {
+            key: {"status": _status([t["outcome"] for t in tests]), "tests": tests} for key, tests in sorted(issues.items())
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        # TODO: send `summary` to your test management tool here (e.g. Xray's import API).

@@ -15,6 +15,9 @@ qa package plugin; feature fixtures are opted into by each folder's conftest.py.
 """
 import pytest
 
+# The `pytester` fixture: runs pytest inside a test, for the plugin tests in tests/library/test_jira.py.
+pytest_plugins = ["pytester"]
+
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Marks tests by folder: everything under an `api/` folder gets `api`, under `ui/` gets `ui`.

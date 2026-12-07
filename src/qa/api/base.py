@@ -18,12 +18,20 @@ Json = dict[str, Any] | list[Any] | BaseModel | None
 
 
 class BaseApi:
-    def __init__(self, base_url: str, *, timeout: float = 10.0, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        timeout: float = 10.0,
+        headers: dict[str, str] | None = None,
+        transport: httpx.BaseTransport | None = None,  # replaces the network, e.g. httpx.MockTransport in tests/library
+    ) -> None:
         self.auth: httpx.Auth | None = None  # subclasses set this when the API needs credentials
         self._http = httpx.Client(
             base_url=base_url,
             timeout=timeout,
             headers=headers,
+            transport=transport,
             event_hooks={"request": [self._log_request], "response": [self._log_response]},
         )
 
