@@ -6,7 +6,7 @@
 // another folder's tests. The Library stage checks this repo's own code (lint, type check, the testing
 // library's tests in tests/library) and needs no apps, so it runs before they start. tests/smoke
 // checks that the running API matches the spec the tests were written for, so it runs right after
-// the apps start.
+// the apps start. Performance gets an environment of its own (see the stage).
 
 // Runs one test folder. Reports are named after it: reports/<report>-junit.xml, .html, -jira.json.
 // pytest exit codes: 0 = all passed, 1 = some tests failed, 5 = no tests selected (e.g. a folder
@@ -68,6 +68,22 @@ String uiArgs(String report) {
     return "--base-url \"\$BASE_URL\" --tracing retain-on-failure --screenshot only-on-failure --output test-results/${report}"
 }
 
+// The apps under test, on the build's own network, which this build (it runs inside the Jenkins
+// container) joins to reach them by name: http://backend:8000 and so on. `services` limits the start
+// to those services and what they depend on; empty starts everything.
+def startApps(String services = '') {
+    sh "docker compose \$COMPOSE_FILES up -d --build --wait ${services}"
+    sh 'docker network connect "$QA_NETWORK" "$(hostname)"'
+}
+
+// Stops the apps and deletes their data (-v). Leaves the network first, otherwise Compose can't remove it.
+// A failed stop is ignored by default (cleanup at the end of a build is best effort); with mustSucceed
+// it stops the build, for a caller that needs the data gone before going on.
+def stopApps(boolean mustSucceed = false) {
+    sh 'docker network disconnect "$QA_NETWORK" "$(hostname)" || true'
+    sh "docker compose \$COMPOSE_FILES down -v --remove-orphans${mustSucceed ? '' : ' || true'}"
+}
+
 // One Locust run: the locustfile plus the shape file for PERF_SCENARIO (perf/shapes/load.py or
 // stress.py). PERF_USERS is the normal load (--base-users, 1x) and PERF_DURATION the run time (-t); an
 // empty PERF_DURATION leaves -t out, so the shape's default applies.
@@ -107,7 +123,7 @@ pipeline {
         COMPOSE_PROJECT_NAME = "qa-ci-${env.BUILD_TAG.toLowerCase().replaceAll('[^a-z0-9]+', '-')}"
         COMPOSE_FILES        = '-f docker-compose.yml -f docker-compose.ci.yml'
 
-        // Service names on that network (Jenkins joins it in "Start apps").
+        // Service names on that network (Jenkins joins it in startApps()).
         // CONDUIT_URL is read by the qa library's settings (src/qa/utils/config.py).
         CONDUIT_URL = 'http://backend:8000/api'
         BASE_URL    = 'http://frontend'
@@ -144,12 +160,7 @@ pipeline {
         }
 
         stage('Start apps') {
-            steps {
-                sh 'docker compose $COMPOSE_FILES up -d --build --wait'
-                // This build runs inside the Jenkins container. Joining the build's network lets
-                // the tests reach the services by name (http://perf-lab:8001 and so on).
-                sh 'docker network connect "$QA_NETWORK" "$(hostname)"'
-            }
+            steps { script { startApps() } }
         }
 
         stage('Smoke') {
@@ -182,6 +193,11 @@ pipeline {
                 // Unlike failed tests, a missed threshold fails the build (red): a performance gate.
                 // With PERF_SCENARIO=stress the thresholds apply to the recovery stage (perf/common/thresholds.py).
                 script {
+                    // An environment of its own: a fresh database with only the load test's seed data, so
+                    // the functional tests' leftovers can't change the timings. Only what the journeys call:
+                    // no frontend. Builds of other branches can still run on the same host at the same time.
+                    stopApps(true)
+                    startApps('backend perf-lab')
                     runLocust('perflab', env.PERF_HOST, 'perf-perflab', '0.05')
                     runLocust('realworld', env.RW_HOST, 'perf-realworld', '0.01')
                 }
@@ -202,9 +218,7 @@ pipeline {
                                  reportTitles: 'RealWorld journey,perf-lab',
                                  keepAll: true, alwaysLinkToLastBuild: true, allowMissing: true])
 
-            // Leave the network first, otherwise Compose can't remove it.
-            sh 'docker network disconnect "$QA_NETWORK" "$(hostname)" || true'
-            sh 'docker compose $COMPOSE_FILES down -v --remove-orphans || true'
+            script { stopApps() }
         }
         cleanup {
             cleanWs()

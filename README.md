@@ -246,7 +246,7 @@ Pipeline:
 3. **Start apps:** a Docker network and Compose project for this build only, with no host ports.
 4. **Smoke:** the API contract (see [Smoke](#smoke-the-api-contract)). `SUITE=smoke` stops after this stage.
 5. **Component**, then **E2E**: parallel API and UI branches.
-6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`). A missed threshold fails the build.
+6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`), in an environment of its own: the functional stack is removed with its data, and a fresh backend, database and perf-lab start without the frontend, so the functional tests' leftovers can't change the timings. Builds of other branches can still run on the same host at the same time. A missed threshold fails the build.
 7. **post:** JUnit results with Jira properties, `*-jira.json` per folder, HTML test and load reports, artifacts, teardown.
 
 A failed test fails the build (red). The library tests and Smoke are gates: a failure there also stops the build, because nothing after them could be trusted. Lint findings, type errors, and failures in Component and E2E, turn the stage red and the build goes on, so one run still reports every stage. Each lint finding also shows in the test results as a failed test case.
