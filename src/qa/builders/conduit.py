@@ -29,5 +29,5 @@ def new_article(tags: list[str] | None = None) -> ArticleInCreate:
         description=fake.sentence(),
         body=fake.paragraph(nb_sentences=5),
         # The alias, not tag_list: pydantic takes both (populate_by_name), but type checkers only know the alias.
-        tagList=tags if tags is not None else [fake.word(), fake.word()],
+        tagList=tags if tags is not None else fake.words(nb=2, unique=True),  # different words: the API drops a repeated tag
     )

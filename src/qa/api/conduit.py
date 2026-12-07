@@ -45,8 +45,16 @@ def wrap_body(key: str, model: BaseModel) -> dict[str, Any]:
 
 
 class ConduitApi(BaseApi):
-    def __init__(self, base_url: str, *, user: UserAccount | None = None, token: str | None = None, timeout: float = 10.0) -> None:
-        super().__init__(base_url, timeout=timeout)
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        user: UserAccount | None = None,
+        token: str | None = None,
+        timeout: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        super().__init__(base_url, timeout=timeout, transport=transport)
         self.user = user  # who this client is logged in as, if it was made for an account
         token = token or (user.token if user else None)
         self.auth = TokenAuth(token) if token else None
