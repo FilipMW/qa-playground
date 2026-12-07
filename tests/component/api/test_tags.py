@@ -1,6 +1,7 @@
 """Tags.
 
-TODO: a tag whose only article was deleted: is it still listed? Check what the spec says, then test it.
+Not tested: whether a tag stays listed after its only article is deleted. The spec doesn't say, and
+this backend keeps it.
 """
 import pytest
 

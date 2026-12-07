@@ -12,6 +12,12 @@ from qa.models.conduit import ArticleInCreate
 fake = Faker()
 PASSWORD = "Passw0rd!"
 
+# For "not found" tests: values no test data can have. Titles end in a number, and so do their slugs;
+# usernames are qa_ plus 8 letters and digits.
+UNKNOWN_SLUG = "no-such-article"
+UNKNOWN_USERNAME = "qa_nobody"
+UNKNOWN_ID = 2**31 - 1  # the largest Postgres integer, so no row can have it as its id
+
 
 def new_user() -> UserAccount:
     suffix = fake.unique.bothify("??##??##").lower()
