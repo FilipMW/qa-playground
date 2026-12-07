@@ -4,7 +4,7 @@ Functional, UI and performance tests for [RealWorld ("Conduit")](https://github.
 
 ## Highlights
 
-- **8 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
+- **13 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
 - **Schema-checked responses:** Pydantic models are generated from the committed OpenAPI spec and reject unknown fields, so every API test also checks the response contract.
 - **A smoke gate on the API contract:** right after deployment, one stage checks that the running API serves the committed spec and calls every operation in it once. A new endpoint fails the smoke run until it has a test.
 - **Tests split per CI stage** (library / smoke / component / e2e) and per interface (API / UI). Each folder runs as its own parallel pytest process.
@@ -132,11 +132,16 @@ The functional bugs are xfails next to the feature they break. Most are strict: 
 | Bug | Found by |
 |---|---|
 | Profile pages are blank: the route `/@:username` doesn't match in React Router v6 | UI test |
-| A wrong password blanks the login page: the backend's error format doesn't match the spec, and the frontend crashes on it | UI + API test |
+| A wrong password blanks the login page, and a taken username the sign-up page: the backend's error format doesn't match the spec, and the frontend crashes on it | UI + API test |
 | `articlesCount` is the page size, not the total the spec requires | load test |
 | Renaming an article to another article's title gives 500: create checks that the slug is free, update doesn't | API edge-case test |
 | A title with no letters or digits (`!!!`, an emoji) gets an empty slug: the article can't be opened, and every later such title is rejected as a duplicate | API edge-case test |
 | A request without a valid token gets 403; the spec says 401 | API edge-case test |
+| Signing up leaves the new, logged-in user on the sign-in page instead of the home page | UI edge-case test |
+| The editor leaves for the home page before the API answers, so a rejected article disappears without a message | UI edge-case test |
+| The editor has no login check: a logged-out visitor gets the form (the settings page sends them home) | UI edge-case test |
+| Opening `/settings` by URL sends a logged-in user to the home page: the app counts as logged out until it has fetched the user | UI edge-case test |
+| After a username change, the old token logs in whoever registers the old name next: the token holds only the username | E2E API edge-case test |
 | The global feed has no sort order (no `ORDER BY`): usually oldest-first, sometimes not; the spec says newest first | a UI test that broke once the database had more than 10 articles |
 | Log-in and sign-up block the server: an `async` handler runs bcrypt synchronously (~140 ms), and every other request queues behind it | load test: p95 2.1 s with one process; mitigated with 4 worker processes (`WEB_CONCURRENCY` in `apps/realworld/docker/backend.Dockerfile`), p95 ~300 ms |
 
@@ -255,7 +260,6 @@ A failed test fails the build (red). The library tests and Smoke are gates: a fa
 
 The `TODO` comments in the code list the next steps:
 
-- component UI edge cases (`tests/component/ui/`), then E2E edge cases
-- the e2e social and reader paths (`tests/e2e/api/`), and the UI path with new page objects (`tests/e2e/ui/`)
+- the e2e social and reader paths (`tests/e2e/api/`), and the new-user UI path (`tests/e2e/ui/`): `RegisterPage` and `SettingsPage` exist, it still needs an `ArticlePage`
 - the upload step in `src/qa/reporting/jira.py` (Xray import API)
 - a `spike` scenario, and a nightly `triggers { cron('H 2 * * *') }` stress build
