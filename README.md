@@ -4,7 +4,7 @@ Functional, UI and performance tests for [RealWorld ("Conduit")](https://github.
 
 ## Highlights
 
-- **5 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
+- **8 real bugs found in the app under test**, recorded as xfails or fixed in the deployment (see [Bugs found](#bugs-found)), including a blocking `async` handler that pushed p95 from ~300 ms to 2.1 s.
 - **Schema-checked responses:** Pydantic models are generated from the committed OpenAPI spec and reject unknown fields, so every API test also checks the response contract.
 - **A smoke gate on the API contract:** right after deployment, one stage checks that the running API serves the committed spec and calls every operation in it once. A new endpoint fails the smoke run until it has a test.
 - **Tests split per CI stage** (library / smoke / component / e2e) and per interface (API / UI). Each folder runs as its own parallel pytest process.
@@ -134,6 +134,9 @@ The functional bugs are xfails next to the feature they break. Most are strict: 
 | Profile pages are blank: the route `/@:username` doesn't match in React Router v6 | UI test |
 | A wrong password blanks the login page: the backend's error format doesn't match the spec, and the frontend crashes on it | UI + API test |
 | `articlesCount` is the page size, not the total the spec requires | load test |
+| Renaming an article to another article's title gives 500: create checks that the slug is free, update doesn't | API edge-case test |
+| A title with no letters or digits (`!!!`, an emoji) gets an empty slug: the article can't be opened, and every later such title is rejected as a duplicate | API edge-case test |
+| A request without a valid token gets 403; the spec says 401 | API edge-case test |
 | The global feed has no sort order (no `ORDER BY`): usually oldest-first, sometimes not; the spec says newest first | a UI test that broke once the database had more than 10 articles |
 | Log-in and sign-up block the server: an `async` handler runs bcrypt synchronously (~140 ms), and every other request queues behind it | load test: p95 2.1 s with one process; mitigated with 4 worker processes (`WEB_CONCURRENCY` in `apps/realworld/docker/backend.Dockerfile`), p95 ~300 ms |
 
@@ -243,7 +246,7 @@ Pipeline:
 3. **Start apps:** a Docker network and Compose project for this build only, with no host ports.
 4. **Smoke:** the API contract (see [Smoke](#smoke-the-api-contract)). `SUITE=smoke` stops after this stage.
 5. **Component**, then **E2E**: parallel API and UI branches.
-6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`). A missed threshold fails the build.
+6. **Performance:** the RealWorld journey and perf-lab with the `PERF_SCENARIO` you picked (`load` or `stress`), in an environment of its own: the functional stack is removed with its data, and a fresh backend, database and perf-lab start without the frontend, so the functional tests' leftovers can't change the timings. Builds of other branches can still run on the same host at the same time. A missed threshold fails the build.
 7. **post:** JUnit results with Jira properties, `*-jira.json` per folder, HTML test and load reports, artifacts, teardown.
 
 A failed test fails the build (red). The library tests and Smoke are gates: a failure there also stops the build, because nothing after them could be trusted. Lint findings, type errors, and failures in Component and E2E, turn the stage red and the build goes on, so one run still reports every stage. Each lint finding also shows in the test results as a failed test case.
@@ -252,7 +255,7 @@ A failed test fails the build (red). The library tests and Smoke are gates: a fa
 
 The `TODO` comments in the code list the next steps:
 
-- more component edge cases: the list at the top of each module in `tests/component/api/`
+- component UI edge cases (`tests/component/ui/`), then E2E edge cases
 - the e2e social and reader paths (`tests/e2e/api/`), and the UI path with new page objects (`tests/e2e/ui/`)
 - the upload step in `src/qa/reporting/jira.py` (Xray import API)
 - a `spike` scenario, and a nightly `triggers { cron('H 2 * * *') }` stress build
