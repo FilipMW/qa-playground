@@ -7,6 +7,7 @@ import pytest
 from playwright.sync_api import Page
 
 from qa.api import UserAccount
+from qa.pages import LoginPage
 
 
 @pytest.fixture
@@ -21,4 +22,14 @@ def logged_in_page(page: Page, user: UserAccount) -> Page:
     if not user.token:
         raise ValueError(f"{user.username} has no token: register the account before logging in with it")
     page.add_init_script(f"window.localStorage.setItem('jwt', {json.dumps(user.token)});")
+    return page
+
+
+@pytest.fixture
+def form_logged_in_page(page: Page, user: UserAccount) -> Page:
+    """Logs `user` in through the login form, for logout tests: unlike logged_in_page, a logout
+    then lasts, because nothing puts the token back."""
+    login = LoginPage(page).open()
+    login.login(user.email, user.password)
+    login.nav_link(user.username).wait_for()
     return page
